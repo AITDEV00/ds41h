@@ -20,6 +20,15 @@ namespace fpr {
 namespace p0 {
 
 constexpr int kMoeMaxDev = 8;
+// The v4 fork path's row bound. route2.cu's single-kernel branch runs for
+// T <= route2_one_max_t and switches to the two-kernel form above it; the
+// served value is 1365 (moe_v4_cabi.h / v4_cabi.pack_route2r's one_max_t).
+// mixed_cxx_moe.decide -- the reference this file must match line for line --
+// bounds the v4 choice at 1365. It used to read 2048 here, so the C++ dispatch
+// took MOE_FORK_V4 for Tall in (1365, 2048] while the Python took MOE_FORK_RAW.
+// That divergence is now pinned to the reference value; it still needs the
+// GPU A/B (v4 vs raw on Tall 1366..2048) to confirm the bound is the right one.
+constexpr int64_t kMoeV4OneMaxT = 1365;
 enum MoeVariant : int32_t { MOE_PY = -1, MOE_FORK_V4 = 0, MOE_FORK_RAW = 1, MOE_PROD_RSF = 2, MOE_PROD_FUSED = 3 };
 
 struct MoeSnap {
