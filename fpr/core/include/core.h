@@ -49,6 +49,11 @@ class IWorker {
   virtual ~IWorker() = default;
   virtual Status dispatch(const StepInput& in, StepHandle** h) = 0;            // async: returns once issued
   virtual Status wait(StepHandle* h, std::vector<StepResult>* out /* [W] */) = 0;
+  // Per-step routing of the worker (stats only): native = nd issued the step, -1 = no C1 megakernel owner.
+  virtual bool step_native(StepHandle*) const { return false; }
+  virtual int step_mega(StepHandle*) const { return -1; }
+  // The worker's cumulative native-vs-embedded refusal census (stats only; empty = none).
+  virtual std::map<std::string, int64_t> refusal_stats() const { return {}; }
 };
 
 // Where the loop reads the clock (each = one time.monotonic() / time.time() read of vLLM's code). Unset = the real

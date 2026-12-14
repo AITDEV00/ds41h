@@ -17,6 +17,7 @@
 #include <thread>
 
 #include "core.h"
+#include "stats.h"
 
 namespace fpr {
 namespace {
@@ -44,6 +45,9 @@ struct Pending {                       // a batch-queue entry: the step's schedu
   core::SchedOut so;
   StepInput in;
   StepHandle* h = nullptr;
+  double t_dispatch = 0.0;             // mono_now() at the worker dispatch (stats: the step's wall time)
+  bool native = false;                 // the worker's routing, sampled while its handle is alive
+  int mega = -1;
   bool executed = false;               // dispatched to the worker
   int64_t so_id = 0;                   // the loop's count of scheduler outputs (golden tests)
 };
@@ -53,13 +57,15 @@ class Core final : public ICore {
   Core(const CoreConfig& cfg, std::unique_ptr<IScheduler> rs, BatchBuilder batches, std::unique_ptr<IWorker> worker,
        core::KVFacade kv, core::BlockHasher hasher, std::unique_ptr<grammar::Manager> som)
       : cfg_(cfg), rs_(std::move(rs)), batches_(std::move(batches)), worker_(std::move(worker)),
-        som_(std::move(som)), lc_(cfg.lifecycle, rs_.get(), std::move(kv), std::move(hasher), som_.get()) {
+        som_(std::move(som)), lc_(cfg.lifecycle, rs_.get(), std::move(kv), std::move(hasher), som_.get()),
+        stats_(core::StatsConfig::from_env()) {
     if (!cfg_.step_log.empty()) {
       slog_ = std::fopen(cfg_.step_log.c_str(), "a");
       if (slog_) std::setvbuf(slog_, nullptr, _IOLBF, 1 << 16);   // whole lines on disk (the process may exit unclosed)
     }
   }
   ~Core() override {
+    stats_.flush_final(mono_now());
     stop();
     if (slog_) std::fclose(slog_);
   }
@@ -180,6 +186,7 @@ class Core final : public ICore {
     if (m.type == v1::ADD) {
       lc_.add_request(m.add, clk(cfg_.clocks.add), clk_wall(), m.has_images ? &m.images : nullptr, m.mm_reject);
     } else if (m.type == v1::ABORT) {
+      stats_.on_abort(m.abort, mono_now());
       lc_.abort_requests(m.abort);
     } else if (m.type == v1::UTILITY) {
       v1::UtilityOutput u;
@@ -270,7 +277,10 @@ class Core final : public ICore {
       std::lock_guard<std::mutex> g(amu_);
       ids.swap(aborts_);
     }
-    if (!ids.empty()) lc_.abort_requests(ids);
+    if (!ids.empty()) {
+      stats_.on_abort(ids, mono_now());
+      lc_.abort_requests(ids);
+    }
   }
 
   // PhysScheduler._phys_step + PhysExecutor.execute_model's part: the step's host input, frozen at schedule time
@@ -315,10 +325,13 @@ class Core final : public ICore {
   }
 
   bool sample(Pending* p) {   // sample_tokens: the dispatch (sync: the whole step)
+    p->t_dispatch = mono_now();
     if (worker_->dispatch(p->in, &p->h) != Status::OK) {
       fail("worker dispatch failed at step " + std::to_string(p->so.phys_step));
       return false;
     }
+    p->native = worker_->step_native(p->h);   // before wait(): the worker owns and frees the handle there
+    p->mega = worker_->step_mega(p->h);
     p->executed = true;
     return true;
   }
@@ -334,6 +347,7 @@ class Core final : public ICore {
                                                                       std::to_string(p->so.phys_step));
     if (cfg_.hooks.merge) cfg_.hooks.merge(p->so, res, mo);
     else core::merge_results(p->so, res, mo);
+    if (p->executed) stats_.on_step(p->so, (mono_now() - p->t_dispatch) * 1e3, p->native, p->mega);
     last_drafts_ = mo->has_drafts ? mo->drafts : std::vector<std::pair<Rid, std::vector<int32_t>>>();
     has_last_drafts_ = mo->has_drafts;
   }
@@ -387,6 +401,7 @@ class Core final : public ICore {
   void update(Pending* p, const core::ModelOut& mo) {
     double m = clk(cfg_.clocks.update);
     auto u = lc_.update_from_output(p->so, mo, m, [this]() { return clk(cfg_.clocks.output); });
+    stats_.on_update(p->so, u, mono_now());
     if (cfg_.hooks.on_call) cfg_.hooks.on_call("update", p->so, nullptr, &u);
     deliver(u);
   }
@@ -498,6 +513,9 @@ class Core final : public ICore {
       }
       bool executed = cfg_.lifecycle.async_mode ? step_batch_queue() : step_sync();
       work_ = has_work_();
+      const double now = mono_now();
+      if (stats_.due(now)) stats_.maybe_emit(now, lc_.num_running(), lc_.num_waiting(), lc_.kv_usage(),
+                                             worker_->refusal_stats());
       if (!executed && lc_.has_requests()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
   }
@@ -523,6 +541,7 @@ class Core final : public ICore {
   std::string fatal_;                  // guarded by imu_
   std::atomic<bool> work_{false};      // has_work_() after the loop's last iteration (any thread may read)
   FILE* slog_ = nullptr;               // CoreConfig.step_log (loop thread only)
+  core::Stats stats_;                        // DS41H_STATS_* (loop thread only)
   std::thread thr_;
 };
 

@@ -193,6 +193,10 @@ class Lifecycle {
   void update_draft_token_ids(const std::vector<std::pair<Rid, std::vector<int32_t>>>& drafts);
   void update_draft_token_ids_in_output(const std::vector<std::pair<Rid, std::vector<int32_t>>>& drafts, SchedOut* so);
   bool has_requests() const { return !requests_.empty() || !finished_req_ids_.empty(); }
+  // stats snapshot: the loop reads these once per aggregate interval (no per-step cost)
+  int64_t num_running() const { return (int64_t)running_.size(); }
+  int64_t num_waiting() const { return (int64_t)(waiting_.size() + kv_holding_waiting_.size()); }
+  double kv_usage() const { return kv_.usage ? kv_.usage() : 0.0; }
   int64_t num_unfinished() const;
   bool reset_prefix_cache();
   enum class Pause { UNPAUSED, PAUSED_NEW, PAUSED_ALL };

@@ -157,7 +157,15 @@ bash deploy/h200/switch_native.sh                       # start, warm up, health
 | `frontend_cxx/` | Multi-reactor C++ HTTP/TLS API frontend |
 | `ds41h/`, `plugins/`, `patches/` | Shared kernels/hooks, vLLM plugins and patches |
 | `fpr/config/`, `scripts/`, `deploy/h200/` | Serving configuration, launchers, build, switch/rollback and guards |
-| `docs/` | Design, exactness, Engram and `FPRv1` notes |
+| `docs/` | Design, exactness, Engram, `FPRv1` and [production observability](docs/OBSERVABILITY.md) notes |
+
+## Production observability
+
+The C++ engine loop has a native `DS41H_STATS_*` logger (`docs/OBSERVABILITY.md`): one aggregate
+Decode/Prefill line per interval, optional per-request completion lines, committed-token rates (not scheduled
+rows), native/embedded and `k` shares, running/waiting/KV gauges, and an optional Prometheus textfile for native
+counters. It is independent of `ND_EVPROF`, `ND_ACCSTAT` and `PHYS_CXX_IO_LOG`; set `DS41H_STATS_ENABLE=0` to
+turn it off.
 
 ## Known limits
 

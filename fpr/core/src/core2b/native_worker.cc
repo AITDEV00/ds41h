@@ -75,6 +75,17 @@ Status NativeWorker::dispatch(const StepInput& in, StepHandle** h) {
   return st;
 }
 
+bool NativeWorker::step_native(StepHandle* h) const {
+  return h != nullptr && reinterpret_cast<NwHandle*>(h)->native;
+}
+
+std::map<std::string, int64_t> NativeWorker::refusal_stats() const {
+  std::map<std::string, int64_t> out = decode_refusals();
+  const auto m = mixed_refusals();
+  out.insert(m.begin(), m.end());
+  return out;
+}
+
 Status NativeWorker::wait(StepHandle* h, std::vector<StepResult>* out) {
   Status st;
   try {
