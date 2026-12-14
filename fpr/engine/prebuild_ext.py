@@ -126,16 +126,21 @@ def _async_targets(E):
 
 def _moe_x2_targets(E):
     """ENG_MOE_X2=1: kernels/moe_x2 as
-    Engine.moe_x2 loads it at init (engine/build/moe_x2 or MOE_X2_BUILD; ENG_MOE_X2_ASC selects the variant)."""
+    Engine.moe_x2 loads it at init (engine/build/moe_x2 or MOE_X2_BUILD; ENG_MOE_X2_ASC selects the variant).
+
+    The artifact name is taken from the module Engine.moe_x2() returns, not
+    rebuilt here from a hand-copied key set. The old copy carried six of the
+    switches native.env sets while the loader tags its directory from every
+    MX_*/X2_* one, so the checker looked in a different x2_<tag> directory than
+    the kernel wrote and reported a successful build as "built, but ... missing"
+    -- which is why moe_x2 ended up on the wrapper's known-unbuildable list.
+    """
     stub = types.SimpleNamespace(log=print)
-    root = Path(os.environ.get("MOE_X2_BUILD", os.path.join(E.PHYS, "engine/build/moe_x2")))
-    d = {"X2_W8": "1", "X2_PRE": "0", "X2_ASC": "1" if E.MOE_X2_ASC == "32" else "0", "X2_FASTEPI": "1", "X2_SLDS": "1"}
-    if getattr(E, "MOE_X2_W8G2", False):
-        d["X2_W8G2"] = "1"
-    if getattr(E, "MOE_X2_G2CH", ""):
-        d["X2_G2CH"] = E.MOE_X2_G2CH
-    tag = "".join(f"_{k.lower().replace('mx_', '').replace('x2_', '')}{v}" for k, v in sorted(d.items()))
-    return [("moe_x2", root / f"x2{tag}/moe_x2{tag}.so", lambda: E.Engine.moe_x2(stub))]
+
+    def load():
+        return E.Engine.moe_x2(stub)
+
+    return [("moe_x2", None, load)]
 
 
 def main() -> int:
@@ -178,7 +183,7 @@ def main() -> int:
         targets = [t for t in targets if t[0] in want]
     if a.list:
         for n, so, _ in targets:
-            print(f"{n:22s} {so}")
+            print(f"{n:22s} {so if so is not None else '(derived from the loaded module)'}")
         return 0
     for k_, v in env.items():
         Path(v).mkdir(parents=True, exist_ok=True)
@@ -188,9 +193,13 @@ def main() -> int:
     for n, so, fn in targets:
         t0 = time.time()
         try:
-            fn()
-            ok = so.exists()
-            msg = "ok" if ok else f"built, but {so} is missing"
+            built = fn()
+            # A target that does not declare its artifact path is checked
+            # through the module it actually returned: the loader owns the
+            # name (Engine.moe_x2 tags its directory from the live switches).
+            art = Path(so) if so is not None else Path(getattr(built, "__file__", "") or "")
+            ok = bool(str(art)) and art.exists()
+            msg = "ok" if ok else f"built, but {art} is missing"
         except Exception as e:                    # report every target, then fail
             ok, msg = False, f"{type(e).__name__}: {e}"
         if not ok:
