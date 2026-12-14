@@ -22,8 +22,23 @@ struct NwHandle {                     // native: nd's handle; embedded: the step
   nd::Handle* nd = nullptr;
   bool native = true;
   bool deferred = false;              // L4: results come from drain_mixed_ (the step's sync + finish not run yet)
+  StepGate gate = StepGate::kNone;
   std::vector<StepResult> results;
 };
+
+StepGate gate_of(const std::string& why, bool eligible) {
+  if (eligible) return StepGate::kEligibleRefused;
+  if (why.find("not captured") != std::string::npos || why.find("not ensured") != std::string::npos ||
+      why.find("stale view") != std::string::npos || why.find("graph H") != std::string::npos ||
+      why.find("graph T") != std::string::npos || why.find("graph L") != std::string::npos)
+    return StepGate::kMissingGraph;
+  // the row bucket caps the speculative width; a step above it can never own a C1 graph
+  if (why.find("rows > largest bucket") != std::string::npos || why.find("long level") != std::string::npos ||
+      why.find("C1 lane") != std::string::npos || why.find("long variant") != std::string::npos ||
+      why.find("VROWS") != std::string::npos || why.find("variable rows") != std::string::npos)
+    return StepGate::kUnsupportedSpec;
+  return StepGate::kOther;
+}
 }  // namespace
 
 bool has_prefill(const std::vector<StepBatch>& b) {
@@ -85,6 +100,23 @@ int NativeWorker::step_mega(StepHandle* h) const {
   return hh->nd != nullptr ? nd_->handle_mega(hh->nd) : -1;
 }
 
+StepGate NativeWorker::step_gate(StepHandle* h) const {
+  return h != nullptr ? reinterpret_cast<const NwHandle*>(h)->gate : StepGate::kNone;
+}
+
+int64_t NativeWorker::nd_api_version_() const {
+#if defined(FPR_ND_API_VERSION)
+  if (nd_ == nullptr) return -1;
+  const std::string js = nd_->stats_json();
+  const size_t at = js.find("\"nd_api\"");
+  if (at == std::string::npos) return -1;
+  const size_t c = js.find(':', at);
+  return c == std::string::npos ? -1 : std::strtoll(js.c_str() + c + 1, nullptr, 10);
+#else
+  return -1;
+#endif
+}
+
 std::map<std::string, int64_t> NativeWorker::refusal_stats() const {
   std::map<std::string, int64_t> out = decode_refusals();
   const auto m = mixed_refusals();
@@ -108,6 +140,17 @@ Status NativeWorker::wait(StepHandle* h, std::vector<StepResult>* out) {
 }
 
 Status NativeWorker::dispatch_(const StepInput& in, StepHandle** h) {
+  // A stale nd .so must not be called through the API-328 vtable slot. Decode can run without native mixed, so check
+  // lazily here as well as in set_mixed(); on a mismatch the C1 diagnostic is disabled, not the whole decode path.
+#if defined(FPR_ND_API_VERSION)
+  if (!nd_api_checked_) {
+    nd_api_checked_ = true;
+    nd_api_ok_ = nd_api_version_() == FPR_ND_API_VERSION;
+    if (!nd_api_ok_)
+      std::fprintf(stderr, "core2b NativeWorker: nd_api %lld != core2b's %d: C1 eligibility gate OFF (rebuild nd)\n",
+                   (long long)nd_api_version_(), FPR_ND_API_VERSION);
+  }
+#endif
   // L4: a deferred native mixed step completes first (its sync + finish, results onto its handle): everything below
   // (Python's frees, nd's async_ok / begin / dispatch / embedded_begin) then sees nd with no open step, as without L4
   if (pend_.c != nullptr && drain_mixed_() != Status::OK) return Status::INTERNAL;
@@ -129,6 +172,8 @@ Status NativeWorker::dispatch_(const StepInput& in, StepHandle** h) {
       return Status::INTERNAL;
     }
   }
+  // C1 eligibility from nd's own dispatcher predicate (bucket + c1_mega/c1_runs + long level), before any routing.
+  const bool mega_eligible = nd_api_ok_ && !has_prefill(in.batches) && nd_->mega_owner_of(in.batches, cts) >= 0;
   // StepContext
   nd::StepHost host;
   for (const auto& q : in.new_reqs) {
@@ -188,6 +233,7 @@ Status NativeWorker::dispatch_(const StepInput& in, StepHandle** h) {
       if (s == Status::OK) {
         ++n_mixed_;
         hh->native = false;           // completed: wait() returns hh->results
+        hh->gate = StepGate::kNotEligible;   // a mixed step has prefill rows: never a C1 decode graph
         if (pend_.c != nullptr) {     // L4: deferred by the SYNC handler: the results arrive at the drain
           hh->deferred = true;
           pend_.h = hh.get();
@@ -288,6 +334,7 @@ Status NativeWorker::dispatch_(const StepInput& in, StepHandle** h) {
   }
   if (why.empty()) {
     ++n_native_;
+    hh->gate = mega_eligible ? StepGate::kEligibleExecuted : StepGate::kNotEligible;
     const auto t0 = Clk::now();
     if (nd_->dispatch(in.batches, cts, host, &hh->nd, &err_) != Status::OK) return Status::INTERNAL;
     tick_("decode.dispatch", us_since(t0));
@@ -296,6 +343,7 @@ Status NativeWorker::dispatch_(const StepInput& in, StepHandle** h) {
     if (mm) ++n_mm_;
     note_decode_refusal(why);         // the reason by class (the census had none on this route)
     hh->native = false;
+    hh->gate = gate_of(why, mega_eligible);
     if (!embedded_) {
       err_ = "step needs the embedded engine (" + why + ") but the worker has none";
       return Status::INTERNAL;
@@ -999,14 +1047,10 @@ void NativeWorker::set_mixed(MixedBodyFn body, MixedPostFn post, MixedGuardFn gu
   }
 #if defined(FPR_ND_API_VERSION)
   // the nd API guard: IMixed2b's vtable / call contracts must be the ones compiled here (nd and core2b build separately)
-  const std::string js = nd_ ? nd_->stats_json() : std::string();
-  const size_t at = js.find("\"nd_api\"");
-  long long v = -1;
-  if (at != std::string::npos) {
-    const size_t c = js.find(':', at);
-    if (c != std::string::npos) v = std::strtoll(js.c_str() + c + 1, nullptr, 10);
-  }
-  if (v != FPR_ND_API_VERSION) {
+  nd_api_checked_ = true;
+  const long long v = (long long)nd_api_version_();
+  nd_api_ok_ = v == FPR_ND_API_VERSION;
+  if (!nd_api_ok_) {
     std::fprintf(stderr, "core2b NativeWorker: nd_api %lld != core2b's %d: native mixed steps OFF\n", v, FPR_ND_API_VERSION);
     cfg_.mixed_native = false;
     cfg_.mixed_exec = false;

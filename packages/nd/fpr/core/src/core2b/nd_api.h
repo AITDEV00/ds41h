@@ -186,7 +186,7 @@ class IMixed2b {
 // this header's IMixed2b / IEngine2b contract: nd reports it as "nd_api" in
 // IEngine2b::stats_json() (a stable slot); NativeWorker compares it with its own at init and disables native mixed on a
 // mismatch. BUMP on ANY change of IMixed2b's / IEngine2b's virtuals (order, signature, added) or of a call contract.
-#define FPR_ND_API_VERSION 327   /* 327: IEngine2b::handle_mega appended (stats) */
+#define FPR_ND_API_VERSION 328   /* 328: IEngine2b::mega_owner_of appended (stats eligibility, exact predicates) */
   virtual void set_lazy_push(bool on) { (void)on; }
   virtual Status push_now(Ctx* c, std::string* err) {
     (void)c; (void)err;
@@ -228,6 +228,12 @@ class IEngine2b {
   // stats: the nd handle's C1 megakernel owner (graph L "R|LA|M|owner"), -1 = no owner / no handle. Read-only; the
   // NativeWorker uses it once per step for the aggregate log, never for dispatch.
   virtual int handle_mega(const Handle* h) const { (void)h; return -1; }
+  // stats: the C1 megakernel owner the dispatcher would choose for these batches (-1 = not eligible). Uses the same
+  // bucket + C1 predicates as async_ok / dispatch, but never inserts, captures or changes state.
+  virtual int mega_owner_of(const std::vector<StepBatch>& b, const std::vector<CompactTables>& ct) const {
+    (void)b; (void)ct;
+    return -1;
+  }
   // (jZr, API 326) read-only, no insert; out gets one entry per rid in order. Default (fakes): every entry unknown
   virtual void replay_view(const std::vector<Rid>& rids, std::vector<ReplayEntry>* out) const {
     out->clear();

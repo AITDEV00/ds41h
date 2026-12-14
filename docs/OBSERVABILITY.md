@@ -83,7 +83,9 @@ decode-window throughput and report the result rather than assuming the <1% targ
 
 ## Known limits
 
-* `mega` is read per step from `nd::IEngine2b::handle_mega` (nd API 327). `NA` means the step had no
+* `mega` is read per step from `nd::IEngine2b::handle_mega` (nd API 328). `mega_gate` is sampled from
+  `nd::IEngine2b::mega_owner_of`, the same bucket/C1 predicate the dispatcher uses: `eligible_executed`,
+  `eligible_refused`, `not_eligible`, `missing_graph`, `unsupported_spec` or `other`. `NA` means the step had no
   C1 megakernel owner (or the worker is a fake); it is not inferred from the aggregate line. The longer
   `ND_EVPROF` windows remain the place for the per-segment GPU breakdown.
 * The aggregate line is emitted by the C++ engine loop. The Python-vLLM frontend path (`NATIVE_FE=py`)

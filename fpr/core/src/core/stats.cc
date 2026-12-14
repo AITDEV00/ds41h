@@ -36,6 +36,19 @@ const char* finish_name(int fr) {
   }
 }
 
+const char* gate_name(StepGate g) {
+  switch (g) {
+    case StepGate::kEligibleExecuted: return "eligible_executed";
+    case StepGate::kEligibleRefused: return "eligible_refused";
+    case StepGate::kNotEligible: return "not_eligible";
+    case StepGate::kMissingGraph: return "missing_graph";
+    case StepGate::kUnsupportedSpec: return "unsupported_spec";
+    case StepGate::kOther: return "other";
+    case StepGate::kNone:
+    default: return "none";
+  }
+}
+
 double percentile(const std::vector<double>& v, double q) {
   if (v.empty()) return 0.0;
   std::vector<double> s(v);
@@ -92,7 +105,7 @@ StatsConfig StatsConfig::from_env() {
 
 Stats::Stats(const StatsConfig& cfg, FILE* out) : cfg_(cfg), out_(out) {}
 
-void Stats::on_step(const SchedOut& so, double step_ms, bool native, int mega) {
+void Stats::on_step(const SchedOut& so, double step_ms, bool native, int mega, StepGate gate) {
   if (!cfg_.enabled || !so.has_plan || so.plan.work.empty()) return;
   bool has_pf = false, has_dec = false;
   for (const auto& w : so.plan.work) {
@@ -116,6 +129,11 @@ void Stats::on_step(const SchedOut& so, double step_ms, bool native, int mega) {
   if (has_dec) {
     ++decode_steps_;
     ++cum_decode_steps_;
+    const int gi = (int)gate;
+    if (gi >= 0 && gi < 7) {
+      ++gate_[gi];
+      ++cum_gate_[gi];
+    }
     decode_ms_sum_ += step_ms;
     cum_decode_ms_sum_ += step_ms;
     if (native) {
@@ -145,6 +163,8 @@ void Stats::on_step(const SchedOut& so, double step_ms, bool native, int mega) {
       ++r.decode_steps;
       if (native) ++r.native_steps;
       if (mega >= 0) ++r.mega_steps;
+      if (gate == StepGate::kEligibleExecuted || gate == StepGate::kEligibleRefused) ++r.mega_eligible_steps;
+      if (gate == StepGate::kEligibleExecuted) ++r.mega_executed_steps;
     } else {
       ++r.prefill_steps;
     }
@@ -268,7 +288,9 @@ bool Stats::maybe_emit(double now, int64_t running, int64_t waiting, double kv_u
                  "{\"event\":\"interval\",\"t\":%.6f,\"interval_s\":%.3f,"
                  "\"decode\":{\"steps\":%lld,\"gen_tokens\":%lld,\"gen_tok_s\":%.1f,\"mean_req_tok_s\":%.1f,"
                  "\"req_p50_tok_s\":%.1f,\"req_p95_tok_s\":%.1f,\"accept_tok_per_step\":%.3f,\"step_ms\":%.3f,"
-                 "\"k3\":%.1f,\"k7\":%.1f,\"native_pct\":%.1f,\"mega_pct\":%s,\"kv_used\":%.3f},"
+                 "\"k3\":%.1f,\"k7\":%.1f,\"native_pct\":%.1f,\"mega_pct\":%s,\"kv_used\":%.3f,"
+                 "\"mega_gate\":{\"eligible_executed\":%lld,\"eligible_refused\":%lld,\"not_eligible\":%lld,"
+                 "\"missing_graph\":%lld,\"unsupported_spec\":%lld,\"other\":%lld}},"
                  "\"prefill\":{\"new_reqs\":%lld,\"uncached_tokens\":%lld,\"cached_tokens\":%lld,\"prefill_tok_s\":%.1f,"
                  "\"mean_req_pf_tok_s\":%.1f,\"cache_hit_pct\":%.1f,\"ttft_p50_s\":%.3f,\"ttft_p95_s\":%.3f},"
                  "\"runtime\":{\"running\":%lld,\"waiting\":%lld},"
@@ -276,17 +298,25 @@ bool Stats::maybe_emit(double now, int64_t running, int64_t waiting, double kv_u
                  now, elapsed, (long long)decode_steps_, (long long)gen_tokens_, gen_rate, mean_req, p50, p95, accept,
                  step_ms, k3, k7, native_pct,
                  have_mega ? (std::to_string((long long)(mega_pct + 0.5)) + "%").c_str() : "\"NA\"",
-                 kv_usage,
+                 kv_usage, (long long)gate_[(int)StepGate::kEligibleExecuted],
+                 (long long)gate_[(int)StepGate::kEligibleRefused], (long long)gate_[(int)StepGate::kNotEligible],
+                 (long long)gate_[(int)StepGate::kMissingGraph], (long long)gate_[(int)StepGate::kUnsupportedSpec],
+                 (long long)gate_[(int)StepGate::kOther],
                  (long long)new_reqs_, (long long)prefill_rows_, (long long)prefill_cached_tokens_, pf_rate, pf_mean,
                  pf_hit, ttft_p50, ttft_p95, (long long)running, (long long)waiting, (long long)mixed_steps_);
   } else {
     std::fprintf(out_,
                  "[DS41H] Decode batch: running=%lld, waiting=%lld, gen=%.1f tok/s, mean_req=%.1f tok/s, "
                  "req_p50=%.1f tok/s, req_p95=%.1f tok/s, accept=%.2f tok/step, step=%.2fms, k3=%.0f%%, k7=%.0f%%, "
-                 "native=%.0f%%, mega=%s, kv_used=%.1f%%\n",
+                 "native=%.0f%%, mega=%s, mega_gate=exec:%lld/ref:%lld/not:%lld/graph:%lld/spec:%lld/other:%lld, "
+                 "kv_used=%.1f%%\n",
                  (long long)running, (long long)waiting, gen_rate, mean_req, p50, p95, accept, step_ms, k3, k7,
                  native_pct,
-                 have_mega ? (std::to_string((long long)(mega_pct + 0.5)) + "%").c_str() : "NA", 100.0 * kv_usage);
+                 have_mega ? (std::to_string((long long)(mega_pct + 0.5)) + "%").c_str() : "NA",
+                 (long long)gate_[(int)StepGate::kEligibleExecuted], (long long)gate_[(int)StepGate::kEligibleRefused],
+                 (long long)gate_[(int)StepGate::kNotEligible], (long long)gate_[(int)StepGate::kMissingGraph],
+                 (long long)gate_[(int)StepGate::kUnsupportedSpec], (long long)gate_[(int)StepGate::kOther],
+                 100.0 * kv_usage);
     if (prefill_rows_ > 0 || new_reqs_ > 0 || !prefill_rates_.empty() || !ttft_s_.empty())
       std::fprintf(out_,
                    "[DS41H] Prefill batch: new_reqs=%lld, uncached_tokens=%lld, cached_tokens=%lld, prefill=%.1f tok/s, "
@@ -325,6 +355,7 @@ void Stats::flush_final(double now) {
 void Stats::clear_interval() {
   steps_ = new_reqs_ = decode_steps_ = prefill_steps_ = mixed_steps_ = 0;
   prefill_rows_ = gen_tokens_ = native_decode_steps_ = mega_decode_steps_ = 0;
+  std::fill(std::begin(gate_), std::end(gate_), 0);
   std::fill(std::begin(k_steps_), std::end(k_steps_), 0);
   prefill_cached_tokens_ = prefill_computed_tokens_ = 0;
   decode_ms_sum_ = 0.0;
@@ -343,7 +374,9 @@ void Stats::log_request(const Rid& rid, ReqStat& r, const char* finish) const {
                             : 0.0;
   const double e2e = r.queued > 0.0 ? r.last_out - r.queued : 0.0;
   const double accept = r.decode_steps > 0 ? (double)std::max<int64_t>(0, r.out_tokens - 1) / (double)r.decode_steps : 0.0;
-  const double mega_hit = r.decode_steps > 0 ? 100.0 * (double)r.mega_steps / (double)r.decode_steps : 0.0;
+  const double mega_hit = r.mega_eligible_steps > 0
+                              ? 100.0 * (double)r.mega_executed_steps / (double)r.mega_eligible_steps
+                              : 0.0;
   if (cfg_.format == StatsConfig::Format::kJsonl) {
     std::fprintf(out_,
                  "{\"event\":\"request_complete\",\"id\":\"%s\",\"prompt\":%lld,\"cached\":%lld,\"computed\":%lld,"
@@ -418,6 +451,13 @@ void Stats::write_prom(int64_t running, int64_t waiting, double kv_usage) {
                   (long long)kv.second);
     s += b;
   }
+  add("# TYPE ds41h_megakernel_gate_total counter\n");
+  for (int i = 0; i < 7; ++i) {
+    if (i == (int)StepGate::kNone) continue;
+    std::snprintf(b, sizeof(b), "ds41h_megakernel_gate_total{gate=\"%s\"} %lld\n", gate_name((StepGate)i),
+                  (long long)cum_gate_[i]);
+    s += b;
+  }
   const std::string tmp = cfg_.prom_path + ".tmp";
   if (FILE* f = std::fopen(tmp.c_str(), "w")) {
     std::fwrite(s.data(), 1, s.size(), f);
@@ -431,6 +471,7 @@ void Stats::reset() {
   clear_interval();
   cum_steps_ = cum_new_reqs_ = cum_decode_steps_ = cum_prefill_steps_ = cum_mixed_steps_ = 0;
   cum_prefill_rows_ = cum_gen_tokens_ = cum_native_decode_steps_ = cum_mega_decode_steps_ = 0;
+  std::fill(std::begin(cum_gate_), std::end(cum_gate_), 0);
   cum_prefill_cached_tokens_ = cum_prefill_computed_tokens_ = 0;
   cum_decode_ms_sum_ = 0.0;
   cum_finish_.clear();

@@ -138,6 +138,7 @@ class NativeWorker final : public IWorker {
   int64_t n_embedded() const { return n_embedded_; }
   bool step_native(StepHandle* h) const override;   // stats: the step's own routing
   int step_mega(StepHandle* h) const override;      // stats: the C1 megakernel owner
+  StepGate step_gate(StepHandle* h) const override; // stats: eligible/executed/refused/missing graph/...
   std::map<std::string, int64_t> refusal_stats() const override;
   int64_t n_embedded_mm() const { return n_mm_; }
   // the shared "previous AG bucket": "A|R" / "T|R" of the last natively issued segment if a native ISSUE ran
@@ -194,6 +195,7 @@ class NativeWorker final : public IWorker {
 
  private:
   Status dispatch_(const StepInput& in, StepHandle** h);
+  int64_t nd_api_version_() const;   // stats/ABI guard: nd's advertised API, -1 when absent
   Status wait_(StepHandle* h, std::vector<StepResult>* out);
   // BAD_ARG = begin refused (nothing done: run embedded); INTERNAL = fatal (nd mid-step)
   void note_refusal(const std::string& why);
@@ -221,6 +223,8 @@ class NativeWorker final : public IWorker {
   NdMixedIssue issue_;
   p0::MixedSnap snap_;
   bool snap_ok_ = false;
+  bool nd_api_checked_ = false;      // lazy ABI check before the first dispatch
+  bool nd_api_ok_ = true;
   MixedEnsureFn ensure_;
   MixedPrevFn prev_;
   MixedSyncFn sync_;

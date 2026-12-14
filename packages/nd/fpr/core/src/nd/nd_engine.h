@@ -105,6 +105,7 @@ class Engine : public IEngine2b, public IMixed2b {
   }
   std::string stats_json() const override;
   int handle_mega(const Handle* h) const override { return h != nullptr ? h->mega : -1; }
+  int mega_owner_of(const std::vector<StepBatch>& b, const std::vector<CompactTables>& ct) const override;
   void replay_view(const std::vector<Rid>& rids, std::vector<ReplayEntry>* out) const override;   // (jZr)
 
   // Every "native

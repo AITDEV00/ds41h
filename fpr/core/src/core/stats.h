@@ -30,6 +30,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "core.h"
 #include "lifecycle.h"
 
 namespace fpr {
@@ -52,6 +53,7 @@ struct ReqStat {
   int64_t out_tokens = 0;         // committed output tokens (all of them, first token included)
   int64_t prompt = 0, cached = 0, computed = 0;   // from PrefillStats at the first emitted token
   int64_t prefill_steps = 0, decode_steps = 0, native_steps = 0, mega_steps = 0;
+  int64_t mega_eligible_steps = 0, mega_executed_steps = 0;   // C1 gate, per request (step granularity)
   int64_t interval_tokens = 0;    // committed since the last aggregate line
   double interval_first = 0.0, interval_last = 0.0;
   bool finished = false;
@@ -61,7 +63,7 @@ class Stats {
  public:
   explicit Stats(const StatsConfig& cfg = StatsConfig::from_env(), FILE* out = stderr);
   // after a step's worker wait: kind, wall time of the step, and the worker's routing for the whole step
-  void on_step(const SchedOut& so, double step_ms, bool native, int mega);
+  void on_step(const SchedOut& so, double step_ms, bool native, int mega, StepGate gate);
   // after Lifecycle::update_from_output: the step's authoritative committed outputs
   void on_update(const SchedOut& so, const UpdateOut& u, double now);
   // aborts are finished requests without an EngineCoreOutput
@@ -83,6 +85,8 @@ class Stats {
   int64_t interval_new_reqs() const { return new_reqs_; }
   int64_t total_generation_tokens() const { return cum_gen_tokens_; }
   int64_t total_decode_steps() const { return cum_decode_steps_; }
+  int64_t interval_gate(StepGate g) const { return gate_[(int)g]; }
+  int64_t total_gate(StepGate g) const { return cum_gate_[(int)g]; }
 
  private:
   void log_request(const Rid& rid, ReqStat& r, const char* finish) const;
@@ -99,6 +103,7 @@ class Stats {
   int64_t prefill_rows_ = 0;            // physical prompt rows computed in the interval
   int64_t gen_tokens_ = 0;              // committed tokens of steps with decode work
   int64_t native_decode_steps_ = 0, mega_decode_steps_ = 0;
+  int64_t gate_[7] = {};                // StepGate counts: eligible executed / refused / not eligible / ...
   int64_t k_steps_[9] = {};             // decode steps by k = SeqWork.n - 1
   int64_t prefill_cached_tokens_ = 0, prefill_computed_tokens_ = 0;   // requests whose prefill ended in the interval
   double decode_ms_sum_ = 0.0;
@@ -109,6 +114,7 @@ class Stats {
   // cumulative counters (Prometheus, reset())
   int64_t cum_steps_ = 0, cum_new_reqs_ = 0, cum_decode_steps_ = 0, cum_prefill_steps_ = 0, cum_mixed_steps_ = 0;
   int64_t cum_prefill_rows_ = 0, cum_gen_tokens_ = 0, cum_native_decode_steps_ = 0, cum_mega_decode_steps_ = 0;
+  int64_t cum_gate_[7] = {};
   int64_t cum_prefill_cached_tokens_ = 0, cum_prefill_computed_tokens_ = 0;
   double cum_decode_ms_sum_ = 0.0;
   std::map<std::string, int64_t> cum_finish_;       // finish reason -> requests

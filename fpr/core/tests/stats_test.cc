@@ -82,10 +82,12 @@ int main() {
     fpr::core::Stats st(cfg, f);
     check(st.maybe_emit(100.0, 0, 0, 0.0, {}) == false, "first maybe_emit arms the interval");
     const auto so = decode_step("r-decode", 3);
-    st.on_step(so, 10.0, true, 2);
+    st.on_step(so, 10.0, true, 2, fpr::StepGate::kEligibleExecuted);
     st.on_update(so, emit("r-decode", {11, 12, 13, 14}, 101.0), 101.0);
     check(st.interval_generation_tokens() == 4, "4 committed decode tokens");
     check(st.interval_decode_steps() == 1, "1 decode step");
+    check(st.interval_gate(fpr::StepGate::kEligibleExecuted) == 1, "C1 gate: eligible and executed");
+    check(st.total_gate(fpr::StepGate::kEligibleExecuted) == 1, "C1 gate cumulative");
     check(st.maybe_emit(105.1, 1, 0, 0.018, {}) == true, "the 5 s interval fires");
     const std::string log = slurp(f);
     check(has(log, "[DS41H] Decode batch:"), "decode line is printed");
@@ -95,6 +97,7 @@ int main() {
     check(has(log, "k3=100%"), "k=3 share");
     check(has(log, "native=100%"), "native share");
     check(has(log, "mega=100%"), "megakernel share");
+    check(has(log, "mega_gate=exec:1/ref:0/not:0/graph:0/spec:0/other:0"), "C1 gate line distinguishes executed");
     check(has(log, "kv_used=1.8%"), "kv usage");
     check(!has(log, "[DS41H] Prefill batch:"), "no prefill line without prefill work");
     std::fclose(f);
@@ -122,7 +125,7 @@ int main() {
     so.new_reqs.push_back(fpr::core::ReqInit{});
     so.new_reqs.back().rid = "r-prefill";
     so.total = 100;
-    st.on_step(so, 20.0, false, -1);
+    st.on_step(so, 20.0, false, -1, fpr::StepGate::kOther);
     st.on_update(so, emit("r-prefill", {1}, 201.0, fpr::v1::FR_NONE, true), 201.0);
     check(st.interval_prefill_rows() == 100, "100 physical prefill rows");
     check(st.interval_new_reqs() == 1, "1 newly admitted request");
@@ -146,7 +149,7 @@ int main() {
     fpr::core::Stats st(cfg, f);
     st.maybe_emit(500.0, 0, 0, 0.0, {{"decode:x", 3}});
     const auto so = decode_step("r-prom", 7);
-    st.on_step(so, 8.0, true, -1);
+    st.on_step(so, 8.0, true, -1, fpr::StepGate::kNotEligible);
     st.on_update(so, emit("r-prom", {1, 2, 3, 4, 5, 6, 7, 8}, 501.0), 501.0);
     check(st.maybe_emit(501.5, 1, 0, 0.02, {{"decode:x", 3}}) == true, "1 s interval fires");
     FILE* p = std::fopen(prom, "r");
@@ -171,7 +174,7 @@ int main() {
     cfg.request_log = true;
     fpr::core::Stats st(cfg, f);
     const auto so = decode_step("r-log", 7);
-    st.on_step(so, 10.0, true, -1);
+    st.on_step(so, 10.0, true, -1, fpr::StepGate::kNotEligible);
     st.on_update(so, emit("r-log", {100, 101, 102, 103, 104, 105, 106, 107}, 300.0, fpr::v1::FR_STOP), 300.0);
     const std::string log = slurp(f);
     check(has(log, "[DS41H] Request complete: id=r-log"), "request line is printed");
@@ -189,7 +192,7 @@ int main() {
     cfg.request_log = true;
     fpr::core::Stats st(cfg, f);
     const auto so = decode_step("r-abort", 3);
-    st.on_step(so, 5.0, false, -1);
+    st.on_step(so, 5.0, false, -1, fpr::StepGate::kOther);
     st.on_update(so, emit("r-abort", {9}, 400.0), 400.0);
     st.on_abort({"r-abort", "r-unknown"}, 401.0);
     const std::string log = slurp(f);

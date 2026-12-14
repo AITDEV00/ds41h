@@ -48,6 +48,7 @@ struct Pending {                       // a batch-queue entry: the step's schedu
   double t_dispatch = 0.0;             // mono_now() at the worker dispatch (stats: the step's wall time)
   bool native = false;                 // the worker's routing, sampled while its handle is alive
   int mega = -1;
+  StepGate gate = StepGate::kNone;      // C1 eligibility/execution/refusal, sampled with native/mega
   bool executed = false;               // dispatched to the worker
   int64_t so_id = 0;                   // the loop's count of scheduler outputs (golden tests)
 };
@@ -332,6 +333,7 @@ class Core final : public ICore {
     }
     p->native = worker_->step_native(p->h);   // before wait(): the worker owns and frees the handle there
     p->mega = worker_->step_mega(p->h);
+    p->gate = worker_->step_gate(p->h);
     p->executed = true;
     return true;
   }
@@ -347,7 +349,7 @@ class Core final : public ICore {
                                                                       std::to_string(p->so.phys_step));
     if (cfg_.hooks.merge) cfg_.hooks.merge(p->so, res, mo);
     else core::merge_results(p->so, res, mo);
-    if (p->executed) stats_.on_step(p->so, (mono_now() - p->t_dispatch) * 1e3, p->native, p->mega);
+    if (p->executed) stats_.on_step(p->so, (mono_now() - p->t_dispatch) * 1e3, p->native, p->mega, p->gate);
     last_drafts_ = mo->has_drafts ? mo->drafts : std::vector<std::pair<Rid, std::vector<int32_t>>>();
     has_last_drafts_ = mo->has_drafts;
   }

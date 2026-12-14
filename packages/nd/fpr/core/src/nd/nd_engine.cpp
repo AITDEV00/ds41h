@@ -210,6 +210,21 @@ int32_t Engine::mega_owner(const std::vector<StepBatch>& b, int64_t R) const {  
   return -1;
 }
 
+int32_t Engine::mega_owner_of(const std::vector<StepBatch>& b, const std::vector<CompactTables>& ct) const {
+  if (!cfg_.c1_mega || !cfg_.c1_runs) return -1;
+  int64_t n = 0;
+  for (const auto& sb : b) n = std::max<int64_t>(n, sb.n_rows);
+  int64_t R = 0;
+  for (int64_t x : cfg_.buckets)
+    if (n <= x) {
+      R = x;
+      break;
+    }
+  if (R == 0) return -1;
+  if (long_lvl_(b, ct) > 0) return -1;   // c1mega is lvl 0 only, exactly as async_ok's `mo`
+  return mega_owner(b, R);
+}
+
 bool Engine::bm_ready_() const {   // the bitmask variant of graph H can run natively
   if (!cfg_.head_bm || h_ == nullptr) return false;
   const FprEhTensor& bh = h_->hsd_bm_h;

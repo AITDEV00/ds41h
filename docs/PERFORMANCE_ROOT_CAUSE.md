@@ -89,3 +89,74 @@ exact-workload bridge.
 * Percentages are not forced to sum: megakernel coverage, acceptance and fallback can overlap. The report keeps them
   separate until paired measurements exist.
 * No number in this file is extrapolated from scheduled rows, cached prompt tokens, or peak windows of unrelated requests.
+
+## 2026-12-14 live audit: fused mode, environment and CPU/NUMA
+
+This section adds read-only evidence from the live pod; it still does **not**
+claim a new C1 throughput measurement. See [ENVIRONMENT_DIFF.md](ENVIRONMENT_DIFF.md)
+and [CPU_NUMA_AUDIT.md](CPU_NUMA_AUDIT.md) for the full tables.
+
+### The fused-mode stall is a packaging failure, not an R12 kernel deadlock
+
+The R12 engine defaults `ENG_PM_FUSED` to **1**; the OICM deployment ConfigMap
+sets it to **0**. The live tree has no `mpf_pm_fused.so`, no `agrs_pm_rs.so` and
+no `agrs_pm_rs_ws.so` (their build directories are empty). Setting
+`ENG_PM_FUSED=1` therefore makes the first Python/embedded production-MoE call
+run `torch.utils.cpp_extension.load()`/NVCC on the engine's main thread. With
+`FPR_WARM=0` this happens during live traffic: the first mixed step can complete
+and the next mixed/embedded step waits in the compiler with no output token.
+That matches the reported "second mixed/embedded step" stall.
+
+The fix is to build the fused extensions at image time with the restored
+`moe_route.cu` and assert their presence (wrapper `prebuild-fused.sh` and the
+Dockerfile check). Turning `ENG_PM_FUSED=1` without those artifacts only moves
+the failure. The accepted image's loader gate intentionally excluded `pmf`
+because R12 lacked the source; after the source restoration that exemption is no
+longer valid.
+
+`ENG_PM_FUSED=0` is also not a harmless performance toggle: `moe_decide.cpp`
+returns `MOE_PY` whenever `!pm_fused`, so the native worker records
+`moe variant -1 (Python moe)` and the whole production-MoE step leaves the
+native dispatch. This is larger than the isolated 88.0 ms → 86.9 ms MoE
+comparison.
+
+### Megakernel eligibility diagnostic
+
+The worker now samples nd's exact `mega_owner_of(batches, tables)` predicate
+(API 328) before routing and reports one of:
+
+```text
+eligible_executed | eligible_refused | not_eligible |
+missing_graph | unsupported_spec | other
+```
+
+The interval log, JSONL object, Prometheus textfile
+(`ds41h_megakernel_gate_total{gate=...}`) and per-request completion line carry
+these counters. The existing `mega` owner log remains, but the gate makes the
+difference between "owner absent" and "eligible but refused" measurable.
+
+### CPU / NUMA result
+
+The host is 2x Intel Xeon Platinum 8558, 48 cores/socket, SMT on, 2 NUMA nodes,
+192 logical CPUs. The container has a 32-CPU quota but `cpuset=0-191` and
+`mems=0-1`, so the quota may span both sockets. In practice 69/70 engine threads
+and 94% of Engram are on NUMA 1, the same node as all four H200s; cgroup
+throttling was 82.6 ms over 3.25M periods and scheduler wait was 0.05% of
+runtime. This does not support CPU/NUMA as the primary bottleneck. Pinning to
+32 NUMA-1 logical CPUs remains a one-variable A/B candidate, not a proven fix.
+Upstream documentation does not specify the maintainer's CPU model or vCPU
+count, so no exact parity target exists.
+
+### Updated open items
+
+1. Build and verify the fused extensions, then run one isolated fused C1 test
+   with `FPR_WARM=1` and `ENG_PM_FUSED=1`; do not enable them on production
+   without authorization.
+2. Collect the new gate counters on the same workload as the existing
+   `mega`-coverage windows; the 42.9% coverage number can now be decomposed into
+   eligibility, refusal and graph-miss causes.
+3. Run the CPU pinning and Engram placement A/Bs only after the fused baseline;
+   one variable at a time.
+4. The C1 before/after tok/s table remains empty until an authorized isolated
+   H200 deployment is available. No production restart or configuration change
+   was made by this audit.

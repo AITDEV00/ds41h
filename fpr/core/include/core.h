@@ -10,6 +10,7 @@
 // the step batches come from BatchBuilder
 // (tables.h build_step_batch on the rank scheduler's KV manager). The lifecycle itself: src/core/lifecycle.h.
 #pragma once
+#include <cstdint>
 #include <functional>
 #include <map>
 #include <memory>
@@ -44,6 +45,17 @@ struct StepInput {                    // adapter/bridge.py PhysStep (host part) 
   int64_t total_rows = 0;             // total_num_scheduled_tokens (0 = frees only)
 };
 struct StepHandle;                    // the worker's in-flight step
+// stats: why a step did or did not run the C1 megakernel. The worker derives this from nd's real eligibility predicate
+// (mega_owner_of) and the actual dispatch refusal, never from the selected owner alone.
+enum class StepGate : uint8_t {
+  kNone = 0,             // not sampled (no worker / no plan)
+  kEligibleExecuted,     // eligible and the megakernel owner ran
+  kEligibleRefused,      // eligible by the dispatcher predicate, but the step fell back for another reason
+  kNotEligible,          // no C1 owner for this bucket (or the step executed outside the megakernel)
+  kMissingGraph,         // graph L / T / H (or the bucket view) not captured or published
+  kUnsupportedSpec,      // unsupported speculative depth / long variant / row count
+  kOther,                // any other fallback (MoE production variant, grammar, page copies, images, ...)
+};
 class IWorker {
  public:
   virtual ~IWorker() = default;
@@ -52,6 +64,7 @@ class IWorker {
   // Per-step routing of the worker (stats only): native = nd issued the step, -1 = no C1 megakernel owner.
   virtual bool step_native(StepHandle*) const { return false; }
   virtual int step_mega(StepHandle*) const { return -1; }
+  virtual StepGate step_gate(StepHandle*) const { return StepGate::kNone; }
   // The worker's cumulative native-vs-embedded refusal census (stats only; empty = none).
   virtual std::map<std::string, int64_t> refusal_stats() const { return {}; }
 };
