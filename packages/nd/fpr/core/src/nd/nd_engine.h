@@ -104,6 +104,7 @@ class Engine : public IEngine2b, public IMixed2b {
     return it == reqs_.end() ? nullptr : &it->second.hist;
   }
   std::string stats_json() const override;
+  int handle_mega(const Handle* h) const override { return h != nullptr ? h->mega : -1; }
   void replay_view(const std::vector<Rid>& rids, std::vector<ReplayEntry>* out) const override;   // (jZr)
 
   // Every "native

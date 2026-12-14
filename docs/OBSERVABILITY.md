@@ -83,8 +83,8 @@ decode-window throughput and report the result rather than assuming the <1% targ
 
 ## Known limits
 
-* `mega=NA` is emitted until a per-step megakernel accessor is added to the nd API. Megakernel
-  coverage is still available from `ND_EVPROF` (`evp_mega`) and the nd `stats_json` counters in the
-  meantime; do not infer it from the aggregate line.
+* `mega` is read per step from `nd::IEngine2b::handle_mega` (nd API 327). `NA` means the step had no
+  C1 megakernel owner (or the worker is a fake); it is not inferred from the aggregate line. The longer
+  `ND_EVPROF` windows remain the place for the per-segment GPU breakdown.
 * The aggregate line is emitted by the C++ engine loop. The Python-vLLM frontend path (`NATIVE_FE=py`)
   uses vLLM's Python EngineCore and is out of scope for this instrumentation.

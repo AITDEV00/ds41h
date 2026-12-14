@@ -79,6 +79,12 @@ bool NativeWorker::step_native(StepHandle* h) const {
   return h != nullptr && reinterpret_cast<NwHandle*>(h)->native;
 }
 
+int NativeWorker::step_mega(StepHandle* h) const {
+  if (h == nullptr) return -1;
+  const NwHandle* hh = reinterpret_cast<const NwHandle*>(h);
+  return hh->nd != nullptr ? nd_->handle_mega(hh->nd) : -1;
+}
+
 std::map<std::string, int64_t> NativeWorker::refusal_stats() const {
   std::map<std::string, int64_t> out = decode_refusals();
   const auto m = mixed_refusals();

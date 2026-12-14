@@ -33,9 +33,9 @@ The overall mean agrees with a coverage-weighted blend of the two extremes
 windows reach the upstream 7.8 ms class; low-coverage windows do not.
 
 This makes **megakernel eligibility/coverage the largest measured contributor to step time**, not a speculative one.
-The remaining question is why coverage is 42.9 % on this deployment and workload. The bundle has no per-step
-eligible/refused classification, so the next step is the new `DS41H_STATS_DEBUG` / Prometheus refusal counters on an
-isolated instance, not a guess.
+The remaining question is why coverage is 42.9 % on this deployment and workload. The new logger reports the nd
+handle's megakernel owner per step (`mega`, from nd API 327) and the worker's native/embedded routing, so an isolated
+run can separate "not eligible" from "eligible but refused" instead of guessing.
 
 ### Drafter acceptance
 
