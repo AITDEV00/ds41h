@@ -157,7 +157,7 @@ bash deploy/h200/switch_native.sh                       # start, warm up, health
 | `frontend_cxx/` | Multi-reactor C++ HTTP/TLS API frontend |
 | `ds41h/`, `plugins/`, `patches/` | Shared kernels/hooks, vLLM plugins and patches |
 | `fpr/config/`, `scripts/`, `deploy/h200/` | Serving configuration, launchers, build, switch/rollback and guards |
-| `docs/` | Design, exactness, Engram, `FPRv1` and [production observability](docs/OBSERVABILITY.md) notes |
+| `docs/` | Design, exactness, Engram, `FPRv1`, [production observability](docs/OBSERVABILITY.md), and the R12 [root-cause](docs/PERFORMANCE_ROOT_CAUSE.md) / [dispatch-fallback](docs/NATIVE_DISPATCH_ANALYSIS.md) notes |
 
 ## Production observability
 
