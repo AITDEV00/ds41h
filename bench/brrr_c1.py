@@ -55,8 +55,15 @@ def auth_headers(path: str | None) -> dict[str, str]:
     return h
 
 
+CODE_SUFFIX = (
+    "Sorry, the task above is repeated. It is a single "
+    "task, so answer it exactly once. Output only well-typed code (no comments or header/footer text) with "
+    "no prose before, between, or after them. Your full output will be directly inserted into a code file, so your full response MUST be code only. No prose/comments whatsoever; pure, single python file as output which I will paste in."
+)
+
+
 def coding_prompt(nonce: str, task: str, repeats: int) -> str:
-    return f"{nonce} " + "\n\n".join([task] * repeats)
+    return f"{nonce} " + "\n\n".join([task] * repeats) + f"\n\n{CODE_SUFFIX}"
 
 
 def prompt_usage(base: str, model: str, prompt: str, headers: dict[str, str], ctx, timeout: float) -> int:

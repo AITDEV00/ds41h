@@ -168,7 +168,10 @@ The production endpoint was probed read-only with the BRRR coding prompt
 tokens, temperature 1.0, top_p 1.0, thinking off, one sequential client
 request. The engine already had **2-3 other running requests** during the
 probe, so this is **not** the required exactly-one-active-request C1 and must
-not be compared directly with 727-805 tok/s.
+not be compared directly with 727-805 tok/s. The first probe repeated the
+BRRR suffix with each task copy; `bench/brrr_c1.py` now appends the suffix once,
+as BRRR does. The engine-side `ND_ACCSTAT` acceptance below is independent of
+that prompt-structure difference.
 
 | Measurement | Value |
 |---|---:|
