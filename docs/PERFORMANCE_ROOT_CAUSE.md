@@ -160,3 +160,37 @@ count, so no exact parity target exists.
 4. The C1 before/after tok/s table remains empty until an authorized isolated
    H200 deployment is available. No production restart or configuration change
    was made by this audit.
+
+## 2026-12-14 first live C1 attempt (not an isolated baseline)
+
+The production endpoint was probed read-only with the BRRR coding prompt
+(Apache-2.0, `bench/brrr_c1.py`), 8,227 prompt tokens, 2,048 forced output
+tokens, temperature 1.0, top_p 1.0, thinking off, one sequential client
+request. The engine already had **2-3 other running requests** during the
+probe, so this is **not** the required exactly-one-active-request C1 and must
+not be compared directly with 727-805 tok/s.
+
+| Measurement | Value |
+|---|---:|
+| client decode window, run 1 | 333.8 tok/s |
+| client decode window, run 2 (forced 2048) | 289.9 tok/s |
+| client decode window, usage-arrival timing | 255.6 tok/s |
+| client TTFT | 0.10-0.23 s |
+| generated output | 1,791 natural EOS / 2,048 forced |
+| engine `ND_ACCSTAT`, C1 (`<8K`, 1 request/step) | **5.039 tok/step** |
+| target implied by 727-805 tok/s at 7.8 ms | 5.67-6.28 tok/step |
+| engine `ND_EVPROF` windows during the probe | 7.45-12.41 ms/step |
+| high-mega window (330/512 steps) | 7.45 ms/step, 676 tok/s at 5.039 tok/step |
+| low-mega windows | 10.3-12.4 ms/step |
+| CPU-side `pre + head + gap` | ~0.15-0.4 ms/step |
+
+The engine-side C1 acceptance is **19% short** of the target at the measured
+step time, and the per-window mega coverage varied from 0 to 330 of 512 steps.
+The client rate is lower than the engine-side rate because the probe shared the
+engine with other requests and included frontend streaming; it is not a clean
+single-stream result.
+
+This first attempt establishes the measurement path and the size of the
+remaining gap, but it does **not** establish a before/after for any change.
+The isolated C1 and the A/B table require exclusive use of the four H200s and
+the fused image, which is the next authorization step.
