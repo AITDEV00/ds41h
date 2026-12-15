@@ -23,6 +23,14 @@ W8D = os.environ.get("PREBUILD_W8A16_DEFS", "")
 # before this pin were reported as unbuildable for that reason.
 os.environ.setdefault("TORCH_CUDA_ARCH_LIST", "9.0a")
 
+# The root startup.sh exports at serve time (TORCH_EXTENSIONS_DIR), so a loader
+# that passes no build_directory writes into the tree that ships. ds41h.linear.ext()
+# (target `fp8_linear`, the dense FP8/W8A16 linears) and every other bare load()
+# used to fall back to $HOME/.cache/torch_extensions, which is outside the image
+# tree: it was built during the image build and then dropped, so the served engine
+# compiled it again on its own thread -- the same stall class as the fused-MoE one.
+os.environ.setdefault("TORCH_EXTENSIONS_DIR", os.path.join(PHYS, "build", "torch_extensions"))
+
 
 def mod(path, name):
     d = os.path.join(PHYS, path)
