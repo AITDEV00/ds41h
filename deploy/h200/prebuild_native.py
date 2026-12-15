@@ -13,6 +13,16 @@ PHYS = os.path.abspath(os.environ.get("PHYS_ROOT", "."))
 sys.path.insert(0, PHYS)
 W8D = os.environ.get("PREBUILD_W8A16_DEFS", "")
 
+# Same pin prebuild_ext.py sets (os.environ.setdefault there), and for the same
+# reason: this script runs on a CPU-only build host, so torch cannot derive an
+# architecture from a visible device. Without the pin, every target whose load()
+# passes with_cuda=True -- mixed_head, mixed_cxx_head2, kernel_capture,
+# triton_replay -- dies inside torch's _get_cuda_arch_flags with
+#   arch_list[-1] += '+PTX'  ->  IndexError: list index out of range
+# which reads like a broken target but is only a missing arch list. Ten targets
+# before this pin were reported as unbuildable for that reason.
+os.environ.setdefault("TORCH_CUDA_ARCH_LIST", "9.0a")
+
 
 def mod(path, name):
     d = os.path.join(PHYS, path)
